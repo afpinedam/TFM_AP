@@ -1,0 +1,18 @@
+# PostgreSQL local data directory and generated logs
+/Database/
+*.log
+
+# Large raw CSV; its loaded data is included in the PostgreSQL backup
+/Raw_data/Datasets_raw/Image_table.csv
+
+# Local secrets and credentials
+**/.env
+
+# Python bytecode and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Streamlit local secrets
+.streamlit/secrets.toml

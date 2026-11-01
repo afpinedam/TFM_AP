@@ -1,0 +1,7 @@
+.git/
+Database/
+Raw_data/
+**/.env
+**/__pycache__/
+**/*.py[cod]
+docker/postgres/*.dump

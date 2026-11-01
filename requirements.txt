@@ -1,0 +1,7 @@
+# Dependencias externas importadas por src/rag_knowledge
+streamlit
+psycopg[binary]
+langchain-core
+ollama
+python-dotenv
+langfuse
