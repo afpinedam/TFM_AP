@@ -177,8 +177,8 @@ class DeveloperAssistant:
     def ask(
         self,
         request: str,
-        sources,
-        results,
+        sources=None,
+        results=None,
         observation_name: str = "llm_generation_sql",
     ) -> DeveloperResponse:
         """
@@ -193,6 +193,14 @@ class DeveloperAssistant:
             raise ValueError("Request cannot be empty.")
 
         requested_layer = self._detect_layer(request)
+
+        if sources is None or results is None:
+            discovery = self.retriever.discover_sources(
+                query=request,
+                layer=requested_layer,
+            )
+            sources = discovery.sources
+            results = discovery.results
 
         # -------------------------------------------------------------
         # IMPORTANT:
