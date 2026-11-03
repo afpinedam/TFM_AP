@@ -773,7 +773,7 @@ class LangChainPgVectorRetriever(BaseRetriever):
         """
 
         if self.layer:
-            sources = self.retriever.discover_sources(
+            discovery = self.retriever.discover_sources(
                 query=query,
                 top_k=self.top_k,
                 similarity_threshold=self.similarity_threshold,
@@ -782,7 +782,7 @@ class LangChainPgVectorRetriever(BaseRetriever):
 
             documents = []
 
-            for source in sources:
+            for source in discovery.sources:
                 documents.append(
                     Document(
                         page_content=source.description,

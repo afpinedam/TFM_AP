@@ -238,7 +238,11 @@ class DeveloperAssistant:
 
         source_names = list(
             dict.fromkeys(
-                source.get("document_name", "")
+                (
+                    source.get("document_name", "")
+                    if isinstance(source, dict)
+                    else source.document_name
+                )
                 for source in sources
             )
         )
