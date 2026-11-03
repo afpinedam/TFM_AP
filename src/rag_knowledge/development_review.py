@@ -47,6 +47,7 @@ class Proposal:
     developer_feedback: Optional[str] = None
     selected_sources: list = field(default_factory=list)
     rag_results: list = field(default_factory=list)
+    documentation_path: str | None = None
 
 class DevelopmentReviewManager:
     """
@@ -197,6 +198,11 @@ class DevelopmentReviewManager:
         documentation_path.write_text(
             proposal.documentation_proposal.strip() + "\n",
             encoding="utf-8",
+        )
+
+        project_root = Path(__file__).resolve().parents[2]
+        proposal.documentation_path = (
+            documentation_path.relative_to(project_root).as_posix()
         )
 
         self._reindex_document(

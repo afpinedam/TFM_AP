@@ -387,7 +387,10 @@ if user_profile == "💻 Desarrollo":
                         content=(
                             f"### Propuesta aprobada\n\n"
                             f"La versión {approved.version} ha sido "
-                            f"aprobada y materializada correctamente."
+                            f"aprobada. La documentación quedó guardada en "
+                            f"`{approved.documentation_path}`.\n\n"
+                            "El SQL propuesto queda documentado, pero no se "
+                            "ejecuta automáticamente."
                         ),
                         sql=approved.sql_proposal,
                         documentation=approved.documentation_proposal,
