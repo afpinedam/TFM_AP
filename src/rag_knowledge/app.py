@@ -642,6 +642,46 @@ if user_profile == "💻 Desarrollo":
                             st.session_state.source_request
                         )
 
+                        existing_models = (
+                            developer_assistant.find_existing_models(
+                                request=original_request,
+                                sources=selected_sources,
+                            )
+                        )
+
+                        if existing_models:
+                            model_list = "\n".join(
+                                f"- `{model['full_table_name']}` "
+                                f"(capa {model['layer']})"
+                                for model in existing_models
+                            )
+                            document_names = list(
+                                dict.fromkeys(
+                                    model["document_name"]
+                                    for model in existing_models
+                                    if model["document_name"]
+                                )
+                            )
+
+                            add_assistant_message(
+                                "Ya existe un objeto documentado que coincide "
+                                "con parte del alcance solicitado:\n\n"
+                                f"{model_list}\n\n"
+                                "Detuve la generación y no crearé otra "
+                                "propuesta, aunque la solicitud añada "
+                                "dimensiones. Si necesitas ampliar el objeto, "
+                                "indica que se debe modificar el existente.",
+                                sources=document_names,
+                            )
+
+                            st.session_state.source_candidates = None
+                            st.session_state.source_request = None
+                            st.session_state.rag_results = None
+                            st.session_state.proposal = None
+                            st.session_state.proposal_status = None
+
+                            st.rerun()
+
                         source_names = "\n".join(
                             (
                                 f"- "
