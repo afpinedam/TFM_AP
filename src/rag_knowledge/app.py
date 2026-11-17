@@ -18,7 +18,10 @@ import os
 import streamlit as st
 
 from business_assistant import BusinessAssistant
-from developer_assistant import DeveloperAssistant
+from developer_assistant import (
+    DeveloperAssistant,
+    ExistingTargetTableError,
+)
 from error_assistant import ErrorAssistant
 from embeddings import OllamaEmbeddingProvider
 from llm_service import OllamaLLM
@@ -642,46 +645,6 @@ if user_profile == "💻 Desarrollo":
                             st.session_state.source_request
                         )
 
-                        existing_models = (
-                            developer_assistant.find_existing_models(
-                                request=original_request,
-                                sources=selected_sources,
-                            )
-                        )
-
-                        if existing_models:
-                            model_list = "\n".join(
-                                f"- `{model['full_table_name']}` "
-                                f"(capa {model['layer']})"
-                                for model in existing_models
-                            )
-                            document_names = list(
-                                dict.fromkeys(
-                                    model["document_name"]
-                                    for model in existing_models
-                                    if model["document_name"]
-                                )
-                            )
-
-                            add_assistant_message(
-                                "Ya existe un objeto documentado que coincide "
-                                "con parte del alcance solicitado:\n\n"
-                                f"{model_list}\n\n"
-                                "Detuve la generación y no crearé otra "
-                                "propuesta, aunque la solicitud añada "
-                                "dimensiones. Si necesitas ampliar el objeto, "
-                                "indica que se debe modificar el existente.",
-                                sources=document_names,
-                            )
-
-                            st.session_state.source_candidates = None
-                            st.session_state.source_request = None
-                            st.session_state.rag_results = None
-                            st.session_state.proposal = None
-                            st.session_state.proposal_status = None
-
-                            st.rerun()
-
                         source_names = "\n".join(
                             (
                                 f"- "
@@ -726,13 +689,27 @@ if user_profile == "💻 Desarrollo":
                             "Generating proposal..."
                         ):
 
-                            proposal = (
-                                orchestrator.create_development_proposal(
-                                    request=generation_request,
-                                    sources=selected_sources,
-                                    results=st.session_state.rag_results,
+                            try:
+                                proposal = (
+                                    orchestrator.create_development_proposal(
+                                        request=generation_request,
+                                        sources=selected_sources,
+                                        results=st.session_state.rag_results,
+                                    )
                                 )
-                            )
+                            except ExistingTargetTableError as exc:
+                                add_assistant_message(
+                                    f"La tabla destino `{exc.table_name}` "
+                                    "ya existe en PostgreSQL. No se creó "
+                                    "la propuesta. Cambia el nombre de la "
+                                    "tabla destino para continuar."
+                                )
+                                st.session_state.source_candidates = None
+                                st.session_state.source_request = None
+                                st.session_state.rag_results = None
+                                st.session_state.proposal = None
+                                st.session_state.proposal_status = None
+                                st.rerun()
 
                         st.session_state.proposal = proposal
 

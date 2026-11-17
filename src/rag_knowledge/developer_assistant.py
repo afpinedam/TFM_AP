@@ -8,7 +8,6 @@ identify relevant data assets, and generate documentation.
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 
 from llm_service import OllamaLLM
@@ -82,11 +81,11 @@ You MUST follow these rules:
    missing from the retrieved context.
 
 5. Before proposing a table in the requested layer:
-   - Check whether a documented table or model in that layer overlaps
-     the requested metrics and dimensions.
-   - If a relevant existing object is found, identify it and stop.
-   - Do NOT generate a new table proposal, even when the request adds
-     dimensions to the existing object.
+   - Do not block a request because an existing object has similar metrics
+     or dimensions.
+   - After generating the SQL, check whether its destination table name
+     already exists in PostgreSQL. Stop only when that exact destination
+     table already exists.
 
 6. SQL generation for new tables:
    - Prefer Silver and Gold objects for analytical queries.
@@ -141,124 +140,16 @@ class DeveloperResponse:
     sources: list[str]
 
 
+class ExistingTargetTableError(RuntimeError):
+    """Raised when generated SQL targets a table that already exists."""
+
+    def __init__(self, table_name: str) -> None:
+        self.table_name = table_name
+        super().__init__(table_name)
+
+
 class DeveloperAssistant:
     """Assist developers using RAG-grounded project knowledge."""
-
-    REQUEST_FEATURE_PATTERNS = {
-        "sales": (
-            r"\bventas?\b",
-            r"\bvolumen\s+de\s+ventas?\b",
-            r"\bunidades?\s+vendidas?\b",
-            r"\bvend\w*\b",
-            r"\bunits_sold\b",
-            r"\btotal_units_sold\b",
-        ),
-        "manufacturer": (
-            r"\bfabricantes?\b",
-            r"\bmarcas?\b",
-            r"\bautomaker\b",
-            r"\bmaker\b",
-            r"\bbrands?\b",
-        ),
-        "year": (
-            r"\banos?\b",
-            r"\byears?\b",
-            r"\bsales_year\b",
-            r"\badv_year\b",
-            r"\b(?:19|20)\d{2}\b",
-        ),
-        "vehicle_model": (
-            r"\bgenmodel\b",
-            r"\bpor\b.{0,40}\bmodelos?\b",
-            r"\bagrupad\w*\s+por\b.{0,40}\bmodelos?\b",
-            r"\bmodelo\s+de\s+vehiculo\b",
-        ),
-        "ads": (r"\banuncios?\b", r"\btotal_ads\b", r"\badv_id\b"),
-        "ad_price": (
-            r"\bprecio\b.{0,35}\b(anunciado|publicado|anuncio|anuncios)\b",
-            r"\bavg_ad_price\b",
-        ),
-        "entry_price": (
-            r"\bprecio\b.{0,25}\b(entrada|catalogo)\b",
-            r"\bavg_entry_price\b",
-            r"\bentry_price\b",
-        ),
-        "mileage": (
-            r"\bkilometraje\b",
-            r"\bavg_mileage\b",
-            r"\brunned_miles\b",
-        ),
-        "fuel_type": (r"\bcombustible\b", r"\bfuel_type\b"),
-        "engine_size": (
-            r"\bcilindrada\b",
-            r"\btamano\s+del\s+motor\b",
-            r"\bengine_size\b",
-        ),
-        "emissions": (r"\bemisiones?\b", r"\bgas_emission\b"),
-        "market_share": (
-            r"\bmarket\s+share\b",
-            r"\bparticipacion\s+de\s+mercado\b",
-        ),
-    }
-
-    # Keep this coverage list aligned with the documented project tables.
-    EXISTING_MODEL_FEATURES = {
-        "bronze.sales": {"sales", "vehicle_model", "year"},
-        "bronze.prices": {"entry_price", "vehicle_model", "year"},
-        "bronze.car_details": {
-            "vehicle_model", "year", "fuel_type", "engine_size",
-            "emissions",
-        },
-        "bronze.automakers": {"manufacturer", "vehicle_model"},
-        "bronze.ad_vehicles": {
-            "ads", "ad_price", "mileage", "manufacturer",
-            "vehicle_model", "year", "fuel_type", "engine_size",
-            "emissions",
-        },
-        "silver.fact_sales": {"sales", "vehicle_model", "year"},
-        "silver.fact_prices": {"entry_price", "vehicle_model", "year"},
-        "silver.fact_ads": {
-            "ads", "ad_price", "mileage", "vehicle_model", "year",
-            "fuel_type",
-        },
-        "silver.dim_vehicle": {
-            "manufacturer", "vehicle_model", "year", "fuel_type",
-            "engine_size", "emissions",
-        },
-        "gold.sales_by_brand_year": {"sales", "manufacturer", "year"},
-        "gold.sales_by_model_year": {
-            "sales", "manufacturer", "vehicle_model", "year",
-        },
-        "gold.used_vehicle_market": {
-            "ads", "ad_price", "mileage", "manufacturer",
-            "vehicle_model", "year",
-        },
-        "gold.price_trends": {
-            "entry_price", "manufacturer", "vehicle_model", "year",
-        },
-    }
-
-    SOURCE_COLUMN_FEATURES = {
-        "automaker": "manufacturer",
-        "maker": "manufacturer",
-        "genmodel": "vehicle_model",
-        "sales_year": "year",
-        "adv_year": "year",
-        "year": "year",
-        "total_units_sold": "sales",
-        "units_sold": "sales",
-        "total_ads": "ads",
-        "adv_id": "ads",
-        "avg_ad_price": "ad_price",
-        "price": "ad_price",
-        "avg_entry_price": "entry_price",
-        "entry_price": "entry_price",
-        "avg_mileage": "mileage",
-        "runned_miles": "mileage",
-        "fuel_type": "fuel_type",
-        "engine_size": "engine_size",
-        "gas_emission": "emissions",
-    }
 
     def __init__(
         self,
@@ -420,108 +311,6 @@ class DeveloperAssistant:
                     return layer
 
         return None
-
-    @staticmethod
-    def _normalize_for_matching(value: str) -> str:
-        normalized = unicodedata.normalize("NFKD", value.lower())
-        return "".join(
-            character
-            for character in normalized
-            if not unicodedata.combining(character)
-        )
-
-    @classmethod
-    def find_existing_models(
-        cls,
-        request: str,
-        sources,
-    ) -> list[dict[str, str]]:
-        """Find selected same-layer objects that overlap the requested scope."""
-
-        normalized_request = cls._normalize_for_matching(request)
-        requested_features = {
-            feature
-            for feature, patterns in cls.REQUEST_FEATURE_PATTERNS.items()
-            if any(re.search(pattern, normalized_request) for pattern in patterns)
-        }
-
-        metric_features = {
-            "sales", "ads", "ad_price", "entry_price", "mileage",
-            "market_share",
-        }
-        dimension_features = requested_features - metric_features
-
-        if (
-            not requested_features.intersection(metric_features)
-            or not dimension_features
-        ):
-            return []
-
-        candidates = []
-
-        for source in sources:
-            if isinstance(source, dict):
-                layer = source.get("layer")
-                full_name = source.get("full_table_name", "")
-                document_name = source.get("document_name", "")
-                columns = source.get("columns", [])
-            else:
-                layer = source.layer
-                full_name = source.full_table_name
-                document_name = source.document_name
-                columns = source.columns
-
-            normalized_name = full_name.strip().lower()
-
-            normalized_layer = (layer or "").strip().lower()
-            if normalized_layer not in {"bronze", "silver", "gold"}:
-                continue
-
-            available_features = set(
-                cls.EXISTING_MODEL_FEATURES.get(normalized_name, set())
-            )
-
-            for column in columns or []:
-                feature = cls.SOURCE_COLUMN_FEATURES.get(
-                    str(column).strip().lower()
-                )
-                if feature:
-                    available_features.add(feature)
-
-            shared_features = requested_features.intersection(
-                available_features
-            )
-            shared_metrics = shared_features.intersection(metric_features)
-            shared_dimensions = shared_features - metric_features
-
-            if (
-                requested_features.issubset(available_features)
-                or (shared_metrics and shared_dimensions)
-            ):
-                candidates.append(
-                    (
-                        len(available_features - requested_features),
-                        {
-                            "full_table_name": full_name,
-                            "document_name": document_name,
-                            "layer": normalized_layer,
-                        },
-                    )
-                )
-
-        if not candidates:
-            return []
-
-        closest_match_size = min(
-            extra_features
-            for extra_features, _ in candidates
-        )
-
-        return [
-            model
-            for extra_features, model in candidates
-            if extra_features == closest_match_size
-        ]
 
     @staticmethod
     def _result_matches_layer(
@@ -812,6 +601,10 @@ Explain:
             sql_response.answer
         )
 
+        target = self._extract_target_table(sql)
+        if target and self._target_table_exists(target, sources):
+            raise ExistingTargetTableError(target[2])
+
         documentation_response = (
             self.document_sql(
                 sql=sql,
@@ -1030,3 +823,58 @@ Explain:
             )
 
         return sql
+
+    @staticmethod
+    def _extract_target_table(sql: str) -> tuple[str | None, str, str] | None:
+        """Return schema, table and display name from a CREATE TABLE statement."""
+        match = re.search(
+            r"\bCREATE\s+(?:OR\s+REPLACE\s+)?TABLE\s+"
+            r"(?:IF\s+NOT\s+EXISTS\s+)?"
+            r'(?:("(?:""|[^"])+"|[\w$]+)\s*\.\s*)?'
+            r'("(?:""|[^"])+"|[\w$]+)',
+            sql,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            return None
+
+        def identifier(value: str) -> str:
+            if value.startswith('"') and value.endswith('"'):
+                return value[1:-1].replace('""', '"')
+            return value.lower()
+
+        schema = identifier(match.group(1)) if match.group(1) else None
+        table = identifier(match.group(2))
+        display_name = f"{schema}.{table}" if schema else table
+        return schema, table, display_name
+
+    def _target_table_exists(self, target, sources) -> bool:
+        """Check exact destination name against PostgreSQL and source metadata."""
+        schema, table_name, _ = target
+
+        if schema:
+            return self.retriever.validate_table(schema, table_name)["exists"]
+
+        # Unqualified PostgreSQL CREATE TABLE statements use the active
+        # search_path; check its usual public schema and the selected catalog.
+        if self.retriever.validate_table("public", table_name)["exists"]:
+            return True
+
+        for source in sources:
+            if isinstance(source, dict):
+                source_schema = source.get("schema")
+                source_table = source.get("table_name")
+                exists = source.get("exists_in_database", False)
+            else:
+                source_schema = source.schema
+                source_table = source.table_name
+                exists = source.exists_in_database
+
+            if (
+                exists
+                and source_table == table_name
+                and (source_schema == "public" or not source_schema)
+            ):
+                return True
+
+        return False
