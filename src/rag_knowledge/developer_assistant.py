@@ -613,6 +613,13 @@ Explain:
             )
         )
 
+        existing_model = self.find_existing_documented_model(
+            documentation=documentation_response.answer,
+            sources=sources,
+        )
+        if existing_model:
+            raise ExistingTargetTableError(existing_model)
+
         return self.review_manager.create_request(
             original_request=request,
             sql_proposal=sql,
@@ -684,6 +691,14 @@ Explain:
         new_documentation = (
             documentation_response.answer
         )
+
+        existing_target = self.find_existing_proposal_table(
+            sql=new_sql,
+            documentation=new_documentation,
+            sources=proposal.selected_sources,
+        )
+        if existing_target:
+            raise ExistingTargetTableError(existing_target)
 
         return self.review_manager.modify(
             current_proposal=proposal,
@@ -878,3 +893,48 @@ Explain:
                 return True
 
         return False
+
+    @classmethod
+    def find_existing_documented_model(
+        cls,
+        documentation: str,
+        sources,
+    ) -> str | None:
+        """Match the documentation title to an existing selected table."""
+        title_match = re.search(
+            r"(?:\*\*)?#{1,6}\s*"
+            r"(`?[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?`?)"
+            r"(?=\s*(?:\*\*|$|\s{2,}))",
+            documentation,
+            flags=re.MULTILINE,
+        )
+        if not title_match:
+            return None
+
+        title = title_match.group(1).strip().strip("*` ").lower()
+        for source in sources:
+            if isinstance(source, dict):
+                full_name = source.get("full_table_name", "")
+                exists = source.get("exists_in_database", False)
+            else:
+                full_name = source.full_table_name
+                exists = source.exists_in_database
+
+            if exists and full_name.strip().lower() == title:
+                return full_name
+        return None
+
+    def find_existing_proposal_table(
+        self,
+        sql: str,
+        documentation: str,
+        sources,
+    ) -> str | None:
+        """Return an existing SQL destination or documented output name."""
+        target = self._extract_target_table(sql)
+        if target and self._target_table_exists(target, sources):
+            return target[2]
+        return self.find_existing_documented_model(
+            documentation=documentation,
+            sources=sources,
+        )

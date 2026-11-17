@@ -358,6 +358,21 @@ if user_profile == "💻 Desarrollo":
                 language="markdown",
             )
 
+            existing_proposal_table = (
+                developer_assistant.find_existing_proposal_table(
+                    sql=proposal.sql_proposal,
+                    documentation=proposal.documentation_proposal,
+                    sources=proposal.selected_sources,
+                )
+            )
+            if existing_proposal_table:
+                st.error(
+                    f"El modelo `{existing_proposal_table}` ya existe "
+                    "en las fuentes seleccionadas. Esta propuesta no "
+                    "se puede aprobar. Cambia el alcance o el nombre "
+                    "del modelo destino."
+                )
+
             st.markdown(
                 "### Revisión humana"
             )
@@ -373,6 +388,7 @@ if user_profile == "💻 Desarrollo":
                 if st.button(
                     "✅ Aprobar",
                     use_container_width=True,
+                    disabled=bool(existing_proposal_table),
                 ):
 
                     approved = (

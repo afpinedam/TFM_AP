@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from business_assistant import BusinessAssistant
-from developer_assistant import DeveloperAssistant
+from developer_assistant import (
+    DeveloperAssistant,
+    ExistingTargetTableError,
+)
 from error_assistant import ErrorAssistant
 
 
@@ -248,6 +251,16 @@ class Orchestrator:
         """
         Approve a development proposal.
         """
+
+        existing_table = (
+            self.developer_assistant.find_existing_proposal_table(
+                sql=proposal.sql_proposal,
+                documentation=proposal.documentation_proposal,
+                sources=proposal.selected_sources,
+            )
+        )
+        if existing_table:
+            raise ExistingTargetTableError(existing_table)
 
         return (
             self.developer_assistant.review_manager.approve(
